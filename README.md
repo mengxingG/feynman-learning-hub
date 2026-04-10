@@ -178,8 +178,8 @@ my-ai-portfolio/
 ### 安装
 
 ```bash
-git clone https://github.com/mengxingG/my-ai-portfolio.git
-cd my-ai-portfolio
+git clone https://github.com/mengxingG/feynman-learning-hub.git
+cd <your project floder>
 pnpm install
 ```
 
