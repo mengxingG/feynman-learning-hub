@@ -191,15 +191,19 @@ pnpm dev
 
 > 以下为预留位，可替换为仓库内图片路径或外链。
 
-| 学习页面 | AI 大纲 / 思维导图 |
-|:--------:|:------------------:|
-| *<截图：学习页面>* | *<截图：AI 大纲>* |
+| 学习页面 |
+|:--------:|
+| ![Feynman Learning Hub — 学习页面](./app/%20image/ai-chat.png) |
 
-| 面试报告 | Dashboard |
-|:--------:|:---------:|
-| *<截图：面试报告>* | *<截图：Dashboard>* |
+| 面试报告 |
+|:--------:｜
+| ![Feynman Learning Hub — 面试报告](./app/%20image/interview.png) |
 
-已有素材可参考：`app/ image/ai-chat.png`、`interview.png`、`learning dashborad.png`（路径中含空格时 URL 需编码为 `%20`）。
+｜ Dashboard |
+|:---------:|
+｜*<截图：Dashboard>* |
+ ![Feynman Learning Hub — Dashboard](./app/%20image/learning%20dashborad.png) |
+路径相对仓库根目录；目录名与文件名中的空格在 Markdown 链接里已编码为 `%20`。
 
 ---
 
