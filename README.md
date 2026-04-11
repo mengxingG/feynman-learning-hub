@@ -187,23 +187,17 @@ pnpm dev
 
 ---
 
-## 截图展示
-
-> 以下为预留位，可替换为仓库内图片路径或外链。
+## 工具展示
 
 | 学习页面 |
-|:--------:|
 | ![Feynman Learning Hub — 学习页面](./app/%20image/ai-chat.png) |
 
-| 面试报告 |
-|:--------:｜
+| 面试模式 |
 | ![Feynman Learning Hub — 面试报告](./app/%20image/interview.png) |
 
 ｜ Dashboard |
 |:---------:|
-｜*<截图：Dashboard>* |
  ![Feynman Learning Hub — Dashboard](./app/%20image/learning%20dashborad.png) |
-路径相对仓库根目录；目录名与文件名中的空格在 Markdown 链接里已编码为 `%20`。
 
 ---
 
