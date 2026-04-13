@@ -12,6 +12,28 @@
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-black)](https://vercel.com/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+### 产品架构闭环
+
+五个模块沿环依次衔接，虚线表示与中心「统一学习记忆引擎」的驱动与沉淀（GitHub 上为静态渲染，无旋转动画）。
+
+```mermaid
+flowchart TB
+  C(("🦉 Feynman Learning Hub<br/>统一的学习记忆引擎<br/>📚 文档理解 · 🎯 掌握度 · 📊 盲点"))
+
+  subgraph ring[环形模块]
+    direction LR
+    M1["01 · 资料解析<br/>大白话翻译 + 溯源"] --> M2["02 · 费曼学习<br/>5 轮主动复述"] --> M3["03 · 模拟面试<br/>难度自动递增"] --> M4["04 · 评分报告<br/>知识盲点定位"] --> M5["05 · 间隔复习<br/>艾宾浩斯曲线"] --> M1
+  end
+
+  C -.-> M1
+  C -.-> M2
+  C -.-> M3
+  C -.-> M4
+  C -.-> M5
+```
+
+<p align="center"><sub>实线箭头：闭环主路径；虚线：各模块与统一引擎之间的数据与评分回流。</sub></p>
+
 <br/>
 
 *<screenshot here>*
@@ -19,18 +41,22 @@
 <sub>部署在线 Demo 后，将上方替换为产品主界面截图链接。</sub>
 
 </div>
+
 ---
 
 ## 项目简介
+
 学了就忘？面试答不上来？
-Feynman Learning Hub 是一个 AI 驱动的主动学习工具：你上传学习资料，AI 帮你拆解成大纲和思维导图，然后你用费曼学习法跟 AI 对话验证理解程度，再用模拟面试官做压力测试，最后通过间隔复习巩固薄弱环节。所有学习数据自动写回 Notion，形成完整的"学→考→复习"闭环。
-它解决的核心问题：被动阅读给了你"我懂了"的错觉。真正的理解必须经过"用自己的话讲出来"的检验。
+
+Feynman Learning Hub 是一个 AI 驱动的主动学习工具：你上传学习资料，AI 帮你拆解成大纲和思维导图；你用费曼学习法与 AI 对话验证理解，再用模拟面试官做压力测试，最后通过间隔复习巩固薄弱环节。学习数据写回 Notion，形成完整的「学 → 考 → 复习」闭环。
+
+**核心问题**：被动阅读容易带来「我懂了」的错觉；真正的理解需要「用自己的话讲清楚」。
 
 ---
 
 ## 价值主张
 
-Feynman Learning Hub 是一个 **AI 驱动的主动学习系统**，融合费曼学习法、模拟面试、间隔复习和掌握度追踪。把「学 → 考 → 复习」三个环节做成闭环，让你不再「学完就忘」。
+Feynman Learning Hub 是 **AI 驱动的主动学习系统**，融合费曼学习法、模拟面试、间隔复习与掌握度追踪，把「学 → 考 → 复习」串成闭环，减少「学完就忘」。
 
 ---
 
@@ -47,7 +73,7 @@ Feynman Learning Hub 是一个 **AI 驱动的主动学习系统**，融合费曼
 
 ---
 
-## 核心闭环
+## 核心闭环（技术流）
 
 ```mermaid
 flowchart LR
@@ -73,47 +99,51 @@ flowchart LR
 | 📊 **掌握度追踪** | 雷达图 + 热力图，薄弱点与学习节奏一眼可见 |
 | 🐾 **ADHD 友好系统** | PokeFocusPet 伴侣 +「只学 5 分钟」入口，正反馈优先 |
 
+---
 
-## 学习模块
+## 功能详解
 
-AI 文档解析：上传 PDF / 视频文稿，自动生成大纲 + 大白话翻译 + 溯源标注
-思维导图：基于资料自动生成 Mermaid 思维导图，节点可点击直接进入费曼对话
-费曼学习对话：5 轮框架引导你用自己的话解释概念，AI 实时识别理解缺口
-掌握度评分：基于对话质量自动生成 0-100 掌握度评分
+### 学习模块
 
-## 考核模块
+- **AI 文档解析**：上传 PDF / 视频文稿，生成大纲、大白话翻译与溯源标注
+- **思维导图**：基于资料生成 Mermaid 思维导图，节点可点击进入费曼对话
+- **费曼学习对话**：5 轮框架引导用自己的话解释概念，AI 实时识别理解缺口
+- **掌握度评分**：根据对话质量生成 0–100 掌握度评分
 
-模拟面试官：基于学习资料生成面试题，难度自动从概念理解 → 逻辑分析 → 应用场景递增
-追问机制：模糊回答自动追问要求具体化，错误回答引导而非直接给答案
-评分报告：每道题得分 + 反馈 + 漏掉的知识点 + 整体优势和改进建议
+### 考核模块
 
-## 复习模块
+- **模拟面试官**：基于资料生成面试题，难度从概念理解 → 逻辑分析 → 应用场景递增
+- **追问机制**：回答模糊则追问具体化；答错时引导而非直接给答案
+- **评分报告**：每题得分、反馈、遗漏知识点，以及整体优势与改进建议
 
-间隔复习提醒：基于艾宾浩斯遗忘曲线（1/3/7/14/30 天）自动安排复习
-掌握度雷达图：按知识领域可视化你的薄弱点
-学习热力图：GitHub 风格的 90 天学习活跃度可视化
+### 复习模块
 
-## Dashboard
+- **间隔复习提醒**：按艾宾浩斯曲线（1 / 3 / 7 / 14 / 30 天）安排复习
+- **掌握度雷达图**：按知识领域展示薄弱点
+- **学习热力图**：GitHub 风格的 90 天学习活跃度
 
-顶部统计栏：今日学习时长 / 今日 session / 连续天数 / 待复习项目
-学习热力图 + 掌握度雷达图 + 今日复习提醒
-资料卡片列表（带学习状态和掌握度进度）
+### Dashboard
 
-## ADHD 友好设计
+- **顶部统计**：今日学习时长、今日 session、连续天数、待复习项
+- **可视化**：学习热力图、掌握度雷达图、今日复习提醒
+- **资料列表**：卡片展示学习状态与掌握度进度
 
-「只学5分钟」入口：最低门槛启动，回答一个问题就算完成今日任务
-正计时不倒计时：呈现"我已经学了多久"而不是"还剩多少"
-PokeFocusPet 宠物伴侣：自动跟随学习状态，完成学习获得 EXP 升级，连续学习有火焰标记
-只奖励不惩罚：断了一天不扣分不降级，宠物只说"欢迎回来"
+### ADHD 友好设计
+
+- **「只学 5 分钟」入口**：低门槛启动，答一题即可算完成当日任务
+- **正计时不倒计时**：强调「已经学了多久」，而非「还剩多久」
+- **PokeFocusPet**：随学习状态变化，完成学习获得 EXP，连续学习有火焰标记
+- **只奖励不惩罚**：中断不扣分不降级，提示「欢迎回来」
+
 ---
 
 ## 设计决策
 
-如果你关心产品设计、双模型选型、Prompt 迭代和踩坑过程，请看完整 Case Study：
+若你关心产品设计、双模型选型、Prompt 迭代与踩坑过程，可阅读完整 Case Study：
 
 **[→ Feynman Hub Case Study](https://www.mengxing-ai.it.com/projects/feynman-hub)**
 
-其中包含：为何 Gemini + DeepSeek 分工、为何用 Notion、5 轮费曼框架如何迭代、砍掉的功能与 ADHD 相关决策等。
+内容涵盖：Gemini 与 DeepSeek 的分工、为何选用 Notion、5 轮费曼框架的迭代、砍掉的功能，以及 ADHD 相关决策等。
 
 ---
 
@@ -121,7 +151,7 @@ PokeFocusPet 宠物伴侣：自动跟随学习状态，完成学习获得 EXP �
 
 - **前端**：Next.js 15（App Router）、Tailwind CSS、Vercel AI SDK（streaming）
 - **模型**：Gemini 2.5 Flash（解析 + 费曼对话）、DeepSeek Chat（面试与评分）
-- **数据**：Notion API（知识库 + 会话/考核）
+- **数据**：Notion API（知识库 + 会话 / 考核）
 - **可视化**：Mermaid.js（思维导图）、雷达图与热力图
 - **部署**：Vercel
 
@@ -136,8 +166,8 @@ PokeFocusPet 宠物伴侣：自动跟随学习状态，完成学习获得 EXP �
                │
 ┌──────────────┴──────────────────────────┐
 │              API 路由层                  │
-│  /api/chat · /api/interview · evaluate  │
-│  /api/knowledge · /api/review · /stats    │
+│  /api/chat · /api/interview · evaluate   │
+│  /api/knowledge · /api/review · /stats   │
 └──────────────┬──────────────────────────┘
        ┌───────┴────────┐
        ▼                ▼
@@ -158,7 +188,7 @@ PokeFocusPet 宠物伴侣：自动跟随学习状态，完成学习获得 EXP �
 
 ## 快速开始
 
-**环境**：Node.js 18+，包管理器任选（示例为 pnpm），以及 Gemini / DeepSeek / Notion 凭据。
+**环境**：Node.js 18+；包管理器任选（示例为 pnpm）；需准备 Gemini、DeepSeek、Notion 凭据。
 
 ```bash
 git clone https://github.com/mengxingG/feynman-learning-hub.git
@@ -190,7 +220,7 @@ NOTION_DATABASE_ID_SESSION=your_session_db_id
 pnpm dev
 ```
 
-浏览器打开 [http://localhost:3000](http://localhost:3000)。
+浏览器访问 [http://localhost:3000](http://localhost:3000)。
 
 <details>
 <summary>Notion 数据库字段（展开）</summary>
@@ -200,8 +230,8 @@ pnpm dev
 | 字段名 | 类型 | 说明 |
 |--------|------|------|
 | 资料名称 | title | 文档标题 |
-| 资料类型 | select | PDF/YouTube/网页文章/视频链接/PRD |
-| 学习状态 | status | 未开始/进行中/已完成 |
+| 资料类型 | select | PDF / YouTube / 网页文章 / 视频链接 / PRD |
+| 学习状态 | status | 未开始 / 进行中 / 已完成 |
 | 难度星级 | select | 难度评级 |
 | 核心关键词 | multi_select | 标签分类 |
 | 资料来源 | url | 原始链接 |
@@ -213,37 +243,33 @@ pnpm dev
 
 | 字段名 | 类型 | 说明 |
 |--------|------|------|
-| 会话名称 | title | 格式：日期-资料标题 |
+| 会话名称 | title | 格式：日期 - 资料标题 |
 | 学习日期 | date | 学习日期 |
 | 关联资料 | relation | 反向关联知识库 |
 | 专注时长 | number | 分钟数 |
-| 掌握度评分 | number | 0-100 |
-| 学习状态 | status | 待复习/进行中/已完成 |
-| AI详细反馈 | rich_text | 评分摘要 |
+| 掌握度评分 | number | 0–100 |
+| 学习状态 | status | 待复习 / 进行中 / 已完成 |
+| AI 详细反馈 | rich_text | 评分摘要 |
 
 </details>
 
 ---
 
-## 工具展示
+## 截图展示
 
-| 学习页面 |
-| ![Feynman Learning Hub — 学习页面](./app/%20image/ai-chat.png) |
+| 学习页面 | 面试模式 | Dashboard |
+|:--------:|:--------:|:---------:|
+| ![Feynman Learning Hub — 学习页面](./app/%20image/ai-chat.png) | ![Feynman Learning Hub — 面试模式](./app/%20image/interview.png) | ![Feynman Learning Hub — Dashboard](./app/%20image/learning%20dashborad.png) |
 
-| 面试模式 |
-| ![Feynman Learning Hub — 面试报告](./app/%20image/interview.png) |
-
-｜ Dashboard |
-|:---------:|
- ![Feynman Learning Hub — Dashboard](./app/%20image/learning%20dashborad.png) |
+<sub>路径相对仓库根目录；`app/ image` 中的空格在 URL 中编码为 `%20`。</sub>
 
 ---
 
 ## 部署
 
-1. Fork 本仓库并在 Vercel 导入  
-2. 配置与 `.env.local` 相同的环境变量  
-3. 生产环境一般不需要 `HTTPS_PROXY`；注意 Hobby 计划函数超时，长任务需 streaming  
+1. Fork 本仓库并在 Vercel 导入项目  
+2. 配置与 `.env.local` 一致的环境变量  
+3. 生产环境一般不需要 `HTTPS_PROXY`；Hobby 计划需注意函数超时，长任务请使用 streaming  
 
 ---
 
