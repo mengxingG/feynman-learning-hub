@@ -2,9 +2,8 @@ import { NextResponse } from "next/server";
 import type { Client } from "@notionhq/client";
 import { createNotionClient } from "@/lib/notion-client";
 import { revalidatePath } from "next/cache";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText } from "ai";
+import { getDeepSeekChatModel, getGeminiChatModel } from "@/lib/llm-providers";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -185,10 +184,8 @@ async function evaluateWithAI(args: {
   // Gemini first
   if (googleKey) {
     try {
-      const baseURL = process.env.GOOGLE_GEMINI_BASE_URL?.trim() || undefined;
-      const google = createGoogleGenerativeAI({ apiKey: googleKey, baseURL });
       const { text } = await generateText({
-        model: google("gemini-2.5-flash"),
+        model: getGeminiChatModel(),
         system,
         prompt: user,
         temperature: 0.2,
@@ -210,13 +207,8 @@ async function evaluateWithAI(args: {
 
   // DeepSeek fallback
   if (deepseekKey) {
-    const deepseek = createOpenAICompatible({
-      name: "deepseek",
-      apiKey: deepseekKey,
-      baseURL: "https://api.deepseek.com/v1",
-    });
     const { text } = await generateText({
-      model: deepseek("deepseek-chat"),
+      model: getDeepSeekChatModel(),
       system,
       prompt: user,
       temperature: 0.2,

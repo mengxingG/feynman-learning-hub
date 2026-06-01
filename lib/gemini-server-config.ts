@@ -5,9 +5,11 @@
 
 export type GeminiKeySource = "GEMINI_API_KEY" | "GOOGLE_GENERATIVE_AI_API_KEY" | null;
 
-/** 与 createGoogleGenerativeAI({ baseURL }) 一致：未配置时交给 SDK 默认 */
+/** 与 createGoogleGenerativeAI({ baseURL }) 一致：未配置时交给 SDK 默认（用于 File API / 原生 REST） */
 export function getGoogleGenerativeAiSdkBaseUrl(): string | undefined {
-  const b = process.env.GOOGLE_GEMINI_BASE_URL?.trim();
+  const b =
+    process.env.GOOGLE_GEMINI_BASE_URL?.trim() ||
+    process.env.GEMINI_BASE_URL?.trim();
   return b || undefined;
 }
 

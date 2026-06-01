@@ -10,42 +10,15 @@ import { mdToNotionBlocks } from "@/lib/mdToNotionBlocks";
 import { createNotionClient } from "@/lib/notion-client";
 import { repairOutlineMarkdownSourceTraces, validateRedLineSourceTraces } from "@/lib/outlineSourceTrace";
 import type { Client as NotionClient } from "@notionhq/client";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText } from "ai";
-import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { getGeminiChatModel } from "@/lib/llm-providers";
+import { GEMINI_FLASH_MODEL } from "@/lib/llm-config";
 
 export const dynamic = "force-dynamic";
 /** 生成 + 可能批量删除/写入较多 Notion 块 */
 export const maxDuration = 120;
 
 const delay = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
-
-/** 仅注入 Google SDK；勿替换 global fetch，否则 Notion 客户端自带的 `agent` 与 undici dispatcher 混用易触发 `fetch failed`。 */
-let customFetch: ((url: unknown, init?: unknown) => Promise<unknown>) | undefined;
-if (process.env.NODE_ENV === "development") {
-  const dispatcher = new ProxyAgent({
-    uri: "http://127.0.0.1:7897",
-    connectTimeout: 300_000,
-    headersTimeout: 300_000,
-    bodyTimeout: 300_000,
-    keepAliveTimeout: 30_000,
-    keepAliveMaxTimeout: 120_000,
-  });
-  customFetch = (url: unknown, init?: unknown) =>
-    undiciFetch(url as never, { ...((init as Record<string, unknown>) ?? {}), dispatcher } as never);
-}
-
-function createRefineGoogleProvider(apiKey: string) {
-  const baseURL = process.env.GOOGLE_GEMINI_BASE_URL?.trim() || undefined;
-  if (process.env.NODE_ENV === "development" && customFetch) {
-    return createGoogleGenerativeAI({
-      apiKey,
-      baseURL,
-      fetch: customFetch as typeof fetch,
-    });
-  }
-  return createGoogleGenerativeAI({ apiKey, baseURL });
-}
 
 type GeminiNotebookLMOutput = {
   title: string;
@@ -209,8 +182,7 @@ async function callGeminiNotebookLM(inputText: string): Promise<GeminiNotebookLM
     );
   }
 
-  const googleProvider = createRefineGoogleProvider(apiKey);
-  const tryModels = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"] as const;
+  const tryModels = [GEMINI_FLASH_MODEL, "gemini-2.5-pro", "gemini-2.5-flash"] as const;
 
   const prompt = [
     "你是顶级知识架构师（示例资料向：零幻觉、可核验）。请完整阅读下列资料全文，**绝对不能遗漏任何一个核心章节**。",
@@ -270,7 +242,7 @@ async function callGeminiNotebookLM(inputText: string): Promise<GeminiNotebookLM
   for (const modelName of tryModels) {
     try {
       const result = await generateText({
-        model: googleProvider(modelName),
+        model: getGeminiChatModel(modelName),
         system,
         prompt,
         temperature: 0.2,
@@ -286,7 +258,7 @@ async function callGeminiNotebookLM(inputText: string): Promise<GeminiNotebookLM
 
       try {
         const traceFixed = await repairOutlineMarkdownSourceTraces(
-          googleProvider(modelName),
+          getGeminiChatModel(modelName),
           outline,
           inputText,
           2

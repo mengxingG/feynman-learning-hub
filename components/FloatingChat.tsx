@@ -97,7 +97,7 @@ function FloatingChatInner() {
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
             <div>
               <p className="text-sm font-semibold text-slate-100">站内助手</p>
-              <p className="text-[11px] text-slate-500">AI PM · DeepSeek 驱动</p>
+              <p className="text-[11px] text-slate-500">AI PM · DeepSeek V4-Pro 驱动</p>
             </div>
             <div className="flex items-center gap-2">
               {busy ? (

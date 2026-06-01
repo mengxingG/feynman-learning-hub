@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText } from "ai";
+import { getDeepSeekChatModel } from "@/lib/llm-providers";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -204,11 +204,7 @@ export async function POST(req: Request) {
     return NextResponse.json(FALLBACK, { status: 200 });
   }
 
-  const deepseek = createOpenAICompatible({
-    name: "deepseek",
-    apiKey,
-    baseURL: "https://api.deepseek.com/v1",
-  });
+  const deepseek = getDeepSeekChatModel();
 
   const system = [
     "你是一个严格的 IT 面试评分官。你会基于【资料大纲】与【完整面试对话】给出结构化评分报告。",
@@ -227,7 +223,7 @@ export async function POST(req: Request) {
 
   try {
     const { text } = await generateText({
-      model: deepseek("deepseek-chat"),
+      model: deepseek,
       temperature: 0.2,
       prompt: [
         `<SYSTEM>\n${system}\n</SYSTEM>`,

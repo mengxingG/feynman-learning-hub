@@ -80,42 +80,30 @@ import {
 } from "ai";
 import type { ElementContent, Root as HastRoot } from "hast";
 import {
-  createBrowserSpeechSession,
-  isBrowserSpeechRecognitionSupported,
-  shouldFallbackSpeechRecognitionToCloud,
-  speechRecognitionErrorMessage,
-  type BrowserSpeechSession,
-} from "@/lib/browser-speech-recognition";
-import {
   CLOUD_VOICE_RECORDING_MAX_MS,
   VOICE_UPLOAD_LARGE_BYTES,
   createOptimizedVoiceMediaRecorder,
+  getVoiceAudioConstraints,
 } from "@/lib/voice-media-recorder";
 import { normalizeKnowledgePageIdParam } from "@/lib/knowledge-page-id";
+import {
+  CHAT_MODEL_OPTIONS,
+  DEFAULT_CHAT_MODEL_ID,
+  type ChatModelId,
+} from "@/lib/chat-models";
 
 const LEARNING_DOC_OUTLINE_CTX_MAX = 120_000;
 const LEARNING_DOC_RAW_CTX_MAX = 80_000;
 
 /** 右侧导师对话调用 /api/chat 时的可选模型（id 须与后端 resolve 一致） */
-const LEARNING_CHAT_MODEL_OPTIONS = [
-  { id: "gemini-2.5-flash" as const, label: "Gemini 2.5 Flash⚡️" },
-  { id: "gemini-2.5-pro" as const, label: "Gemini 2.5 Pro 🧠" },
-  { id: "gemini-2.5-pro-thinking" as const, label: "Gemini 2.5 Pro Thinking" },
-  { id: "gemini-3-flash-preview" as const, label: "Gemini 3 Flash Preview" },
-  { id: "gemini-3-pro-preview" as const, label: "Gemini 3 Pro Preview" },
-  { id: "gemini-3-pro-preview-thinking" as const, label: "Gemini 3 Pro Preview Thinking" },
-  { id: "gemini-3-pro-preview-thinking-*" as const, label: "Gemini 3 Pro Preview Thinking *" },
-  { id: "gemini-3.1-pro-preview" as const, label: "Gemini 3.1 Pro Preview" },
-  { id: "gemini-3.1-pro-preview-thinking" as const, label: "Gemini 3.1 Pro Preview Thinking" },
-  { id: "deepseek-chat" as const, label: "DeepSeek Chat" },
-];
-type LearningChatModelId = (typeof LEARNING_CHAT_MODEL_OPTIONS)[number]["id"];
+const LEARNING_CHAT_MODEL_OPTIONS = CHAT_MODEL_OPTIONS;
+type LearningChatModelId = ChatModelId;
 
 /** 流式正常结束但聚合正文为空时，替换占位气泡的提示 */
 const LEARNING_CHAT_EMPTY_REPLY_HINT =
   "这次没有收到有效回复，可能是网络或模型短暂波动。请稍后再试，或把问题改短一点重新发送～";
 
-/** 语音入口：优先 Web Speech 实时识别，不支持时用 MediaRecorder + /api/voice */
+/** 语音入口：MediaRecorder 录音 + /api/asr（DashScope 语音识别） */
 const LEARNING_VOICE_INPUT_ENABLED = true;
 
 /** 仅在筛选时启用：给 hast 根节点包一层 div，供 components.div 识别并做文本高亮（react-markdown v10 无 components.root） */
@@ -1422,7 +1410,7 @@ function AddResourceModal({
   const [pastedText, setPastedText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [materialType, setMaterialType] = useState<string>("未分类");
-  const [modelId, setModelId] = useState("gemini-2.5-flash");
+  const [modelId, setModelId] = useState<ChatModelId>(DEFAULT_CHAT_MODEL_ID);
   const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uiPhase, setUiPhase] = useState<
@@ -1438,7 +1426,7 @@ function AddResourceModal({
       setPastedText("");
       setSourceUrl("");
       setMaterialType("未分类");
-      setModelId("gemini-2.5-flash");
+      setModelId(DEFAULT_CHAT_MODEL_ID);
       setDragOver(false);
       setSubmitting(false);
       setUiPhase("idle");
@@ -1743,16 +1731,20 @@ function AddResourceModal({
 
               <select
                 value={modelId}
-                onChange={(e) => setModelId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value as ChatModelId;
+                  if (CHAT_MODEL_OPTIONS.some((o) => o.id === nextId)) setModelId(nextId);
+                }}
                 disabled={submitting || streaming || streamText.length < streamBufferLen}
                 className="mt-3 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm text-slate-100 outline-none focus:border-cyan-500/30 focus:ring-1 focus:ring-cyan-500/20"
                 aria-label="Model selector"
               >
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash (极速首选)</option>
-                <option value="gemini-2.5-pro">Gemini 2.5 Pro (深度推理)</option>
-                <optgroup label="备用（更细分）">
-                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
-                </optgroup>
+                {CHAT_MODEL_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.label}
+                    {o.id === DEFAULT_CHAT_MODEL_ID ? " (默认)" : ""}
+                  </option>
+                ))}
               </select>
             </div>
             </div>
@@ -2537,12 +2529,7 @@ function LearningPageInner() {
   const [input, setInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [isVoiceTranscribing, setIsVoiceTranscribing] = useState(false);
-  /** 费曼语音：browser = Web Speech 实时；cloud = 录音上传 /api/voice */
-  const [feynmanVoiceMode, setFeynmanVoiceMode] = useState<"browser" | "cloud" | null>(null);
-  const [feynmanVoiceLive, setFeynmanVoiceLive] = useState({ accumulatedFinal: "", interim: "" });
-  const [voiceCloudModeBanner, setVoiceCloudModeBanner] = useState<string | null>(null);
   const [voiceLongTranscribeHint, setVoiceLongTranscribeHint] = useState(false);
-  const voiceBrowserSessionRef = useRef<BrowserSpeechSession | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voiceDiscardRef = useRef(false);
@@ -2560,10 +2547,10 @@ function LearningPageInner() {
   );
   const [chatSending, setChatSending] = useState(false);
   const [learningChatModelId, setLearningChatModelId] =
-    useState<LearningChatModelId>("gemini-2.5-flash");
+    useState<LearningChatModelId>(DEFAULT_CHAT_MODEL_ID);
   const [chatEngineHint, setChatEngineHint] = useState<string | null>(null);
   const [effectiveChatModelId, setEffectiveChatModelId] =
-    useState<LearningChatModelId>("gemini-2.5-flash");
+    useState<LearningChatModelId>(DEFAULT_CHAT_MODEL_ID);
   const learningChatModelLabel = useMemo(
     () =>
       LEARNING_CHAT_MODEL_OPTIONS.find((o) => o.id === learningChatModelId)?.label ??
@@ -3196,8 +3183,10 @@ function LearningPageInner() {
       });
       const engine = (res.headers.get("x-ai-engine") ?? "").trim().toLowerCase();
       if (engine === "deepseek") {
-        setEffectiveChatModelId("deepseek-chat");
-        if (learningChatModelId !== "deepseek-chat") setLearningChatModelId("deepseek-chat");
+        setEffectiveChatModelId(DEFAULT_CHAT_MODEL_ID);
+        if (learningChatModelId !== DEFAULT_CHAT_MODEL_ID) {
+          setLearningChatModelId(DEFAULT_CHAT_MODEL_ID);
+        }
         const fallback = (res.headers.get("x-ai-fallback") ?? "").trim();
         const fs = (res.headers.get("x-ai-fallback-status") ?? "").trim();
         const fc = (res.headers.get("x-ai-fallback-code") ?? "").trim();
@@ -3205,9 +3194,9 @@ function LearningPageInner() {
         const brief =
           fallback === "gemini_quota"
             ? `Gemini 限流（${[fs, fc].filter(Boolean).join(" / ") || "quota"}）：${fm || "请稍后重试"}`
-            : "Gemini 请求失败，已自动切换至 DeepSeek 备用引擎。";
+            : "Gemini 请求失败，已自动切换至 DeepSeek V4-Pro 备用引擎。";
         setChatEngineHint(brief);
-      } else if (engine === "gemini") {
+      } else if (engine === "gemini" || engine === "qwen") {
         setEffectiveChatModelId(learningChatModelId);
       }
       if (!res.ok) {
@@ -4902,12 +4891,7 @@ ${report.improvements || "（无）"}
     setEffectiveChatModelId(nextId);
     setChatEngineHint(null);
     const label = LEARNING_CHAT_MODEL_OPTIONS.find((o) => o.id === nextId)?.label ?? nextId;
-    const toastMsg =
-      nextId === "gemini-2.5-flash"
-        ? "已切换至 Gemini Flash"
-        : nextId === "deepseek-chat"
-          ? "已切换至 DeepSeek"
-          : `已切换至 ${label}`;
+    const toastMsg = `已切换至 ${label}`;
     setToast(toastMsg);
     window.setTimeout(() => setToast(null), 1500);
   }
@@ -4920,24 +4904,11 @@ ${report.improvements || "（无）"}
   }
 
   function cancelVoiceSession() {
-    if (voiceBrowserSessionRef.current) {
-      try {
-        voiceBrowserSessionRef.current.stop();
-      } catch {
-        /* noop */
-      }
-      voiceBrowserSessionRef.current = null;
-      setFeynmanVoiceMode(null);
-      setFeynmanVoiceLive({ accumulatedFinal: "", interim: "" });
-      setIsRecording(false);
-      return;
-    }
     const rec = mediaRecorderRef.current;
     const stream = mediaStreamRef.current;
     if (!rec && !stream) return;
 
     clearVoiceCloudRecordMaxTimer();
-    setVoiceCloudModeBanner(null);
     voiceDiscardRef.current = true;
     if (rec && (rec.state === "recording" || rec.state === "paused")) {
       try {
@@ -4977,26 +4948,21 @@ ${report.improvements || "（无）"}
     void submitLearningChat(nextThread, mode === "story" ? "feynman" : "interview");
   }
 
-  const startFeynmanCloudRecording = useCallback(async (): Promise<boolean> => {
+  const startVoiceRecording = useCallback(async () => {
+    if (typeof window === "undefined") return;
     if (!navigator.mediaDevices?.getUserMedia) {
-      setIsRecording(false);
-      setFeynmanVoiceMode(null);
-      setVoiceCloudModeBanner(null);
       setToast("当前浏览器不支持麦克风录制");
       window.setTimeout(() => setToast(null), 3200);
-      return false;
+      return;
     }
     if (typeof MediaRecorder === "undefined") {
-      setIsRecording(false);
-      setFeynmanVoiceMode(null);
-      setVoiceCloudModeBanner(null);
       setToast("当前浏览器不支持 MediaRecorder");
       window.setTimeout(() => setToast(null), 3200);
-      return false;
+      return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: getVoiceAudioConstraints() });
       mediaStreamRef.current = stream;
 
       const recorder = createOptimizedVoiceMediaRecorder(stream);
@@ -5015,8 +4981,6 @@ ${report.improvements || "（无）"}
         mediaStreamRef.current = null;
         mediaRecorderRef.current = null;
         setIsRecording(false);
-        setFeynmanVoiceMode(null);
-        setVoiceCloudModeBanner(null);
         setToast("语音识别失败，请直接输入文字");
         window.setTimeout(() => setToast(null), 4200);
       };
@@ -5027,8 +4991,6 @@ ${report.improvements || "（无）"}
         mediaStreamRef.current = null;
         mediaRecorderRef.current = null;
         setIsRecording(false);
-        setFeynmanVoiceMode(null);
-        setVoiceCloudModeBanner(null);
 
         const discarded = voiceDiscardRef.current;
         voiceDiscardRef.current = false;
@@ -5053,7 +5015,7 @@ ${report.improvements || "（无）"}
                 : "audio";
           fd.append("audio", blob, `clip.${ext}`);
 
-          const res = await fetch("/api/voice", { method: "POST", body: fd });
+          const res = await fetch("/api/asr", { method: "POST", body: fd });
           const data = (await res.json()) as { text?: string; error?: string };
 
           if (!res.ok || typeof data.text !== "string" || !data.text.trim()) {
@@ -5072,7 +5034,6 @@ ${report.improvements || "（无）"}
       };
 
       voiceDiscardRef.current = false;
-      setVoiceCloudModeBanner("语音识别已切换为云端模式（录音结束后识别）");
       setInput("");
       recorder.start(250);
       voiceCloudRecordMaxTimerRef.current = window.setTimeout(() => {
@@ -5086,43 +5047,22 @@ ${report.improvements || "（无）"}
           }
         }
       }, CLOUD_VOICE_RECORDING_MAX_MS);
-      setFeynmanVoiceMode("cloud");
       setIsRecording(true);
-      return true;
     } catch (e) {
       setIsRecording(false);
-      setFeynmanVoiceMode(null);
-      setVoiceCloudModeBanner(null);
       if (
         e instanceof DOMException &&
         (e.name === "NotAllowedError" || e.name === "PermissionDeniedError")
       ) {
         window.alert("请允许麦克风权限后重试");
-        return false;
+        return;
       }
       setToast("无法启动麦克风，请直接输入文字");
       window.setTimeout(() => setToast(null), 4200);
-      return false;
     }
   }, []);
 
   const stopVoiceRecording = useCallback(() => {
-    if (voiceBrowserSessionRef.current) {
-      const snap = voiceBrowserSessionRef.current.getSnapshot();
-      const full = (snap.accumulatedFinal + snap.interim).trim();
-      try {
-        voiceBrowserSessionRef.current.stop();
-      } catch {
-        /* noop */
-      }
-      voiceBrowserSessionRef.current = null;
-      setFeynmanVoiceMode(null);
-      setFeynmanVoiceLive({ accumulatedFinal: "", interim: "" });
-      setVoiceCloudModeBanner(null);
-      setIsRecording(false);
-      if (full) setInput(full);
-      return;
-    }
     clearVoiceCloudRecordMaxTimer();
     const rec = mediaRecorderRef.current;
     if (rec && rec.state === "recording") {
@@ -5133,54 +5073,6 @@ ${report.improvements || "（无）"}
       }
     }
   }, []);
-
-  const startVoiceRecording = useCallback(async () => {
-    if (typeof window === "undefined") return;
-
-    if (isBrowserSpeechRecognitionSupported()) {
-      setFeynmanVoiceLive({ accumulatedFinal: "", interim: "" });
-      const session = createBrowserSpeechSession({
-        lang: "zh-CN",
-        onUpdate: (snap) => setFeynmanVoiceLive(snap),
-        onError: (code) => {
-          try {
-            voiceBrowserSessionRef.current?.stop();
-          } catch {
-            /* noop */
-          }
-          voiceBrowserSessionRef.current = null;
-
-          if (shouldFallbackSpeechRecognitionToCloud(code)) {
-            setFeynmanVoiceLive({ accumulatedFinal: "", interim: "" });
-            setFeynmanVoiceMode("cloud");
-            setVoiceCloudModeBanner("语音识别已切换为云端模式（录音结束后识别）");
-            setToast("实时识别不可用，已自动切换云端录音，请继续说");
-            window.setTimeout(() => setToast(null), 3200);
-            void startFeynmanCloudRecording().then(() => {
-              /* 失败时 startFeynmanCloudRecording 内已收齐 state */
-            });
-            return;
-          }
-
-          setToast(speechRecognitionErrorMessage(code));
-          window.setTimeout(() => setToast(null), 6200);
-          setFeynmanVoiceMode(null);
-          setFeynmanVoiceLive({ accumulatedFinal: "", interim: "" });
-          setIsRecording(false);
-        },
-      });
-      if (session) {
-        voiceBrowserSessionRef.current = session;
-        setFeynmanVoiceMode("browser");
-        setVoiceCloudModeBanner(null);
-        setInput("");
-        setIsRecording(true);
-        return;
-      }
-    }
-
-    await startFeynmanCloudRecording();
-  }, [startFeynmanCloudRecording]);
 
   const toggleVoiceInput = useCallback(async () => {
     if (chatSending || isVoiceTranscribing) return;
@@ -5195,12 +5087,6 @@ ${report.improvements || "（无）"}
     return () => {
       clearVoiceCloudRecordMaxTimer();
       voiceDiscardRef.current = true;
-      try {
-        voiceBrowserSessionRef.current?.stop();
-      } catch {
-        /* noop */
-      }
-      voiceBrowserSessionRef.current = null;
       const rec = mediaRecorderRef.current;
       if (rec && rec.state !== "inactive") {
         try {
@@ -5279,7 +5165,7 @@ ${report.improvements || "（无）"}
     sessionRawTextRef.current = "";
     sessionAiSummaryRef.current = "";
 
-    const selectedModelId = payload.modelId || "gemini-2.5-flash";
+    const selectedModelId = payload.modelId || DEFAULT_CHAT_MODEL_ID;
     const firstFile = payload.files.length === 1 ? payload.files[0]! : null;
     let pdfTotalPages = 0;
     if (firstFile && isPdfFileClient(firstFile)) {
@@ -7661,11 +7547,6 @@ ${report.improvements || "（无）"}
 
                   {/* Input */}
                   <div className="border-t border-white/5 bg-neutral-950/35 px-3 py-4 sm:px-5">
-                    {voiceCloudModeBanner ? (
-                      <div className="mb-2 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
-                        {voiceCloudModeBanner}
-                      </div>
-                    ) : null}
                     {chatEngineHint ? (
                       <div className="mb-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
                         {chatEngineHint}
@@ -7676,18 +7557,9 @@ ${report.improvements || "（无）"}
                         录音较长，识别中…
                       </div>
                     ) : null}
-                    {isRecording && feynmanVoiceMode === "browser" ? (
-                      <div className="mb-2 rounded-xl border border-cyan-500/20 bg-cyan-500/10 px-3 py-2">
-                        <div className="text-[11px] font-mono text-cyan-200/70">实时语音识别</div>
-                        <div className="mt-1 min-h-[2.5rem] whitespace-pre-wrap break-words text-sm leading-relaxed">
-                          <span className="text-slate-100">{feynmanVoiceLive.accumulatedFinal}</span>
-                          <span className="text-slate-500 italic">{feynmanVoiceLive.interim}</span>
-                        </div>
-                        <div className="mt-1 text-[11px] text-slate-500">再次点击麦克风结束并填入输入框</div>
-                      </div>
-                    ) : isRecording && feynmanVoiceMode === "cloud" ? (
+                    {isRecording ? (
                       <div className="mb-2 rounded-xl border border-sky-500/15 bg-sky-500/5 px-3 py-2 text-xs text-slate-300">
-                        云端录音中（最长 60 秒，约 16kbps）。再次点击麦克风结束并将音频上传识别。
+                        录音中（最长 60 秒）。再次点击麦克风结束并将音频上传识别。
                       </div>
                     ) : null}
                     <div className="flex items-end gap-3">

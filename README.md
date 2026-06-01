@@ -12,36 +12,6 @@
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-black)](https://vercel.com/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-### 产品架构闭环
-
-五个模块沿环依次衔接，虚线表示与中心「统一学习记忆引擎」的驱动与沉淀（GitHub 上为静态渲染，无旋转动画）。
-
-```mermaid
-flowchart TB
-  C(("🦉 Feynman Learning Hub<br/>统一的学习记忆引擎<br/>📚 文档理解 · 🎯 掌握度 · 📊 盲点"))
-
-  subgraph ring[环形模块]
-    direction LR
-    M1["01 · 资料解析<br/>大白话翻译 + 溯源"] --> M2["02 · 费曼学习<br/>5 轮主动复述"] --> M3["03 · 模拟面试<br/>难度自动递增"] --> M4["04 · 评分报告<br/>知识盲点定位"] --> M5["05 · 间隔复习<br/>艾宾浩斯曲线"] --> M1
-  end
-
-  C -.-> M1
-  C -.-> M2
-  C -.-> M3
-  C -.-> M4
-  C -.-> M5
-```
-
-<p align="center"><sub>实线箭头：闭环主路径；虚线：各模块与统一引擎之间的数据与评分回流。</sub></p>
-
-<br/>
-
-*<screenshot here>*
-
-<sub>部署在线 Demo 后，将上方替换为产品主界面截图链接。</sub>
-
-</div>
-
 ---
 
 ## 项目简介
@@ -51,6 +21,11 @@ flowchart TB
 Feynman Learning Hub 是一个 AI 驱动的主动学习工具：你上传学习资料，AI 帮你拆解成大纲和思维导图；你用费曼学习法与 AI 对话验证理解，再用模拟面试官做压力测试，最后通过间隔复习巩固薄弱环节。学习数据写回 Notion，形成完整的「学 → 考 → 复习」闭环。
 
 **核心问题**：被动阅读容易带来「我懂了」的错觉；真正的理解需要「用自己的话讲清楚」。
+
+![Feynman Learning Hub — 学习页面](./app/%20image/ai-chat.png) 
+![Feynman Learning Hub — 面试模式](./app/%20image/interview.png) 
+![Feynman Learning Hub — Dashboard](./app/%20image/learning%20dashborad.png)
+
 
 ---
 
@@ -77,10 +52,10 @@ Feynman Learning Hub 是 **AI 驱动的主动学习系统**，融合费曼学习
 
 ```mermaid
 flowchart LR
-  A[上传资料] --> B[AI 解析<br/>Gemini Flash]
+  A[上传资料] --> B[AI 解析<br/>可选 Gemini / DeepSeek / Qwen]
   B --> C[费曼对话<br/>5 轮框架]
   C --> D[掌握度评分]
-  D --> E[模拟面试<br/>DeepSeek]
+  D --> E[模拟面试<br/>DeepSeek V4-Pro]
   E --> F[评分报告 + 知识盲点]
   F --> G[间隔复习提醒]
   G --> H[(Notion 知识库)]
@@ -143,20 +118,57 @@ flowchart LR
 
 **[→ Feynman Hub Case Study](https://www.mengxing-ai.it.com/projects/feynman-hub)**
 
-内容涵盖：Gemini 与 DeepSeek 的分工、为何选用 Notion、5 轮费曼框架的迭代、砍掉的功能，以及 ADHD 相关决策等。
+内容涵盖：多模型分工、为何选用 Notion、5 轮费曼框架的迭代、砍掉的功能，以及 ADHD 相关决策等。
 
 ---
+### 产品架构闭环
 
+五个模块沿环依次衔接，虚线表示与中心「统一学习记忆引擎」的驱动与沉淀。
+
+```mermaid
+flowchart TB
+  C(("🦉 Feynman Learning Hub<br/>统一的学习记忆引擎<br/>📚 文档理解 · 🎯 掌握度 · 📊 盲点"))
+
+  subgraph ring[环形模块]
+    direction LR
+    M1["01 · 资料解析<br/>大白话翻译 + 溯源"] --> M2["02 · 费曼学习<br/>5 轮主动复述"] --> M3["03 · 模拟面试<br/>难度自动递增"] --> M4["04 · 评分报告<br/>知识盲点定位"] --> M5["05 · 间隔复习<br/>艾宾浩斯曲线"] --> M1
+  end
+
+  C -.-> M1
+  C -.-> M2
+  C -.-> M3
+  C -.-> M4
+  C -.-> M5
+```
+
+<p align="center"><sub>实线箭头：闭环主路径；虚线：各模块与统一引擎之间的数据与评分回流。</sub></p>
+
+<br/>
+
+*<screenshot here>*
+
+<sub>部署在线 Demo 后，将上方替换为产品主界面截图链接。</sub>
+
+</div>
+---
 ## 技术栈
 
 - **前端**：Next.js 15（App Router）、Tailwind CSS、Vercel AI SDK（streaming）
-- **模型**：Gemini 2.5 Flash（解析 + 费曼对话）、DeepSeek Chat（面试与评分）
+- **模型**：DeepSeek V4-Pro（默认）、Gemini 3.5 Flash、Qwen3.7-Max（学习页可切换）
 - **数据**：Notion API（知识库 + 会话 / 考核）
 - **可视化**：Mermaid.js（思维导图）、雷达图与热力图
 - **部署**：Vercel
 
 <details>
 <summary>多模型与 API 分层（展开）</summary>
+
+学习页与资料解析支持三档模型切换，默认 **DeepSeek V4-Pro**；Gemini 限流时自动降级至 DeepSeek。
+
+| 模型 | baseURL | model id |
+|------|---------|----------|
+| DeepSeek V4-Pro | `https://api.deepseek.com` | `deepseek-v4-pro` |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-3.5-flash` |
+| Qwen3.7-Max | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen3.7-max` |
 
 ```
 ┌─────────────────────────────────────────┐
@@ -169,18 +181,21 @@ flowchart LR
 │  /api/chat · /api/interview · evaluate   │
 │  /api/knowledge · /api/review · /stats   │
 └──────────────┬──────────────────────────┘
-       ┌───────┴────────┐
-       ▼                ▼
-┌──────────────┐  ┌──────────────┐
-│ Gemini Flash │  │ DeepSeek     │
-│ 解析 / 费曼   │  │ 面试 / 评分   │
-└──────┬───────┘  └──────┬───────┘
-       └────────┬────────┘
-                ▼
+   ┌───────────┼───────────┐
+   ▼           ▼           ▼
+┌────────┐ ┌────────┐ ┌────────┐
+│DeepSeek│ │ Gemini │ │  Qwen  │
+│ V4-Pro │ │3.5 Flash│ │3.7-Max │
+│ 默认   │ │ 解析   │ │ 可选   │
+└───┬────┘ └───┬────┘ └───┬────┘
+    └──────────┼──────────┘
+               ▼
        ┌─────────────────┐
        │   Notion API    │
        └─────────────────┘
 ```
+
+配置集中在 `lib/llm-config.ts` 与 `lib/llm-providers.ts`（OpenAI 兼容端点，对齐 [interview-os](https://github.com/mengxingG/interview-os) 约定）。
 
 </details>
 
@@ -188,7 +203,7 @@ flowchart LR
 
 ## 快速开始
 
-**环境**：Node.js 18+；包管理器任选（示例为 pnpm）；需准备 Gemini、DeepSeek、Notion 凭据。
+**环境**：Node.js 18+；包管理器任选（示例为 pnpm）；需准备 DeepSeek、Gemini、Notion 凭据；使用 Qwen 时需配置 DashScope。
 
 ```bash
 git clone https://github.com/mengxingG/feynman-learning-hub.git
@@ -199,13 +214,23 @@ pnpm install
 在项目根目录创建 `.env.local`：
 
 ```env
-# Gemini（费曼对话 + 文档解析）
-# 若使用兼容 OpenAI 的代理，可配置 GOOGLE_GEMINI_BASE_URL
+# DeepSeek V4-Pro（默认：费曼对话 + 面试考核 + 评分）
+DEEPSEEK_API_KEY=your_deepseek_key
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_PRO_MODEL=deepseek-v4-pro
+
+# Gemini 3.5 Flash（可选：费曼对话 + 文档解析）
 GEMINI_API_KEY=your_gemini_key
 GOOGLE_GENERATIVE_AI_API_KEY=your_gemini_key
+GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+GEMINI_FLASH_MODEL=gemini-3.5-flash
+# 原生 REST / PDF 视觉解析 / 语音转写（与 OpenAI 兼容端点分开）
+# GOOGLE_GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta
 
-# DeepSeek（面试考核 + 评分）
-DEEPSEEK_API_KEY=your_deepseek_key
+# Qwen3.7-Max（可选：费曼对话 + 文档解析）
+DASHSCOPE_API_KEY=your_dashscope_key
+DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+QWEN_MAX_MODEL=qwen3.7-max
 
 # Notion
 NOTION_API_KEY=your_notion_token
@@ -213,7 +238,8 @@ NOTION_DATABASE_ID_KNOWLEDGE=your_knowledge_db_id
 NOTION_DATABASE_ID_SESSION=your_session_db_id
 
 # 本地开发如需代理（生产环境通常不需要）
-# HTTPS_PROXY=http://127.0.0.1:7897
+# GOOGLE_AI_USE_PROXY=1
+# GOOGLE_AI_PROXY_URL=http://127.0.0.1:7897
 ```
 
 ```bash
@@ -253,18 +279,6 @@ pnpm dev
 
 </details>
 
----
-
-## 截图展示
-
-| 学习页面 | 面试模式 | Dashboard |
-|:--------:|:--------:|:---------:|
-| ![Feynman Learning Hub — 学习页面](./app/%20image/ai-chat.png) | ![Feynman Learning Hub — 面试模式](./app/%20image/interview.png) | ![Feynman Learning Hub — Dashboard](./app/%20image/learning%20dashborad.png) |
-
-<sub>路径相对仓库根目录；`app/ image` 中的空格在 URL 中编码为 `%20`。</sub>
-
----
-
 ## 部署
 
 1. Fork 本仓库并在 Vercel 导入项目  
@@ -282,7 +296,7 @@ feynman-learning-hub/
 │   ├── learning/     # 学习页
 │   ├── knowledge/    # Dashboard
 │   └── components/   # PokeFocusPet、面试与费曼相关 UI 等
-├── lib/              # Notion、模型与工具函数
+├── lib/              # Notion、llm-config / llm-providers / chat-models 等
 └── public/
 ```
 

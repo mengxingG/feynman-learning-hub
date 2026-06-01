@@ -9,6 +9,12 @@ import {
 import { mdToNotionBlocks } from "@/lib/mdToNotionBlocks";
 import { createNotionClient } from "@/lib/notion-client";
 import { repairOutlineMarkdownSourceTraces, validateRedLineSourceTraces } from "@/lib/outlineSourceTrace";
+import {
+  DEFAULT_CHAT_MODEL_ID,
+  isGeminiChatModel,
+  resolveChatModelId,
+} from "@/lib/chat-models";
+import { resolveChatLanguageModel, createGeminiGoogleProvider, getGeminiChatModel } from "@/lib/llm-providers";
 import type { Part } from "@google/generative-ai";
 import { GoogleAIFileManager } from "@google/generative-ai/server";
 import mammoth from "mammoth";
@@ -51,15 +57,8 @@ if (process.env.NODE_ENV === "development") {
 }
 
 function createIngestGoogleProvider(apiKey: string) {
-  const baseURL = process.env.GOOGLE_GEMINI_BASE_URL?.trim() || undefined;
-  if (process.env.NODE_ENV === "development" && customFetch) {
-    return createGoogleGenerativeAI({
-      apiKey,
-      baseURL,
-      fetch: customFetch as typeof fetch,
-    });
-  }
-  return createGoogleGenerativeAI({ apiKey, baseURL });
+  void apiKey;
+  return createGeminiGoogleProvider();
 }
 
 const extractTextFromPDF = (buffer: Buffer): Promise<string> => {
@@ -739,12 +738,7 @@ export async function POST(req: Request) {
     const modelIdRaw = safeTrim(form.get("modelId") ?? form.get("model"));
     const files = form.getAll("files").filter((x) => x instanceof File) as File[];
 
-    const allowedModelIds = new Set([
-      "gemini-2.5-flash",
-      "gemini-2.5-pro",
-      "gemini-2.5-flash-lite",
-    ]);
-    const modelId = allowedModelIds.has(modelIdRaw) ? modelIdRaw : "gemini-2.5-flash";
+    const modelId = resolveChatModelId(modelIdRaw || DEFAULT_CHAT_MODEL_ID);
 
     const fragmentIndexRaw = safeTrim(form.get("fragmentIndex"));
     const totalFragmentsRaw = safeTrim(form.get("totalFragments"));
@@ -807,7 +801,7 @@ export async function POST(req: Request) {
     if (pdfFile) {
       const pdfBuf = Buffer.from(await pdfFile.arrayBuffer());
       const totalPages = await getPdfPageCount(pdfBuf);
-      useVisualPdf = totalPages > 0 && totalPages <= VISUAL_PAGE_MAX;
+      useVisualPdf = totalPages > 0 && totalPages <= VISUAL_PAGE_MAX && isGeminiChatModel(modelId);
 
       if (useVisualPdf) {
         let pdfLayerText = "";
@@ -874,7 +868,6 @@ export async function POST(req: Request) {
     });
 
     // ✅ 多模态仍用 File API 取 file.uri；生成走 @ai-sdk/google + streamText，开发环境显式传入代理 fetch
-    const googleProvider = createIngestGoogleProvider(apiKey);
     const systemPrompt =
       "你是一名极其严谨的示例资料分析助手。为了确保长文档 100% 核心覆盖且零幻觉，你必须遵守以下铁律（仅输出 Markdown，禁止 JSON）。\n\n" +
       "【一、防漏检扫描】在心里通读全文，列出所有核心章节；必须从开篇覆盖到收尾，禁止跳过中间章节。\n\n" +
@@ -933,10 +926,21 @@ export async function POST(req: Request) {
       });
     }
 
+    const ingestLanguageModel = (() => {
+      if (!isGeminiChatModel(modelId)) {
+        return resolveChatLanguageModel(modelId).model;
+      }
+      if (visualFilePart?.fileData?.fileUri) {
+        const googleProvider = createIngestGoogleProvider(apiKey);
+        return googleProvider(modelId as Parameters<ReturnType<typeof createGoogleGenerativeAI>>[0]);
+      }
+      return getGeminiChatModel(modelId);
+    })();
+
     let streamResult: ReturnType<typeof streamText>;
     try {
       streamResult = streamText({
-        model: googleProvider(modelId as Parameters<ReturnType<typeof createGoogleGenerativeAI>>[0]),
+        model: ingestLanguageModel,
         system: systemPromptWithDiagram,
         messages: [{ role: "user", content: userContent }],
         temperature: 0.15,
@@ -998,7 +1002,7 @@ export async function POST(req: Request) {
 
           try {
             const repaired = await repairOutlineMarkdownSourceTraces(
-              googleProvider(modelId as Parameters<ReturnType<typeof createGoogleGenerativeAI>>[0]),
+              ingestLanguageModel,
               markdown,
               rawText,
               2

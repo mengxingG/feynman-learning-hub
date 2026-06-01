@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
+import { DEEPSEEK_BASE_URL, DEEPSEEK_PRO_MODEL } from "@/lib/llm-config";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -9,7 +10,7 @@ function deepseekClient(): OpenAI {
   if (!key) throw new Error("Missing DEEPSEEK_API_KEY");
   return new OpenAI({
     apiKey: key,
-    baseURL: "https://api.deepseek.com/v1",
+    baseURL: DEEPSEEK_BASE_URL,
   });
 }
 
@@ -322,7 +323,7 @@ export async function POST(req: Request) {
     }
 
     const resp = await deepseekClient().chat.completions.create({
-      model: "deepseek-chat",
+      model: DEEPSEEK_PRO_MODEL,
       messages: [...base, { role: "user", content: userContent }],
       temperature: 0.55,
       max_tokens: 600,

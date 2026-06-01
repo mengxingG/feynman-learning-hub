@@ -1,9 +1,10 @@
 /**
- * 云端语音（Gemini）录音：小体积、低码率优先，缩短上传与转写等待。
+ * 语音录音工具：配合阿里云 DashScope ASR 使用。
+ * 推荐 16000Hz 采样率、单声道、webm 格式。
  */
 
 export const CLOUD_VOICE_RECORDING_MAX_MS = 60_000;
-/** 超过则在上传前提示「录音较长…」（不进行服务端再压缩） */
+/** 超过则在上传前提示「录音较长…」 */
 export const VOICE_UPLOAD_LARGE_BYTES = 500 * 1024;
 /** 语音识别足够；约 16 kbps Opus */
 export const VOICE_OPUS_TARGET_BITRATE = 16_000;
@@ -19,6 +20,16 @@ function pickMimeWithOptionalBitrate(): MediaRecorderOptions | undefined {
     return { mimeType: "audio/webm", audioBitsPerSecond: VOICE_OPUS_TARGET_BITRATE };
   }
   return undefined;
+}
+
+/** 获取 16000Hz 单声道的音频约束 */
+export function getVoiceAudioConstraints(): MediaTrackConstraints {
+  return {
+    sampleRate: 16000,
+    channelCount: 1,
+    echoCancellation: true,
+    noiseSuppression: true,
+  };
 }
 
 /** 优先 `audio/webm;codecs=opus` + 16kbps；不支持则降级以免抛错 */

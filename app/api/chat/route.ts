@@ -1,42 +1,14 @@
 import { streamText, convertToModelMessages, generateText, type UIMessage } from "ai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { ProxyAgent, fetch as undiciFetch } from "undici";
 import {
-  getGeminiApiKey,
-  getGoogleGenerativeAiSdkBaseUrl,
-  logChatGeminiKeyFingerprintOnce,
-} from "@/lib/gemini-server-config";
-
-/** 仅本地 dev（next dev）或显式 GOOGLE_AI_USE_PROXY=1 时对 Gemini 走代理；线上默认直连 */
-const useGoogleAiProxy =
-  process.env.NODE_ENV === "development" ||
-  process.env.GOOGLE_AI_USE_PROXY === "1";
-
-const googleAiProxyUrl =
-  process.env.GOOGLE_AI_PROXY_URL ?? "http://127.0.0.1:7897";
-
-function googleAiProxyFetch(url: string | URL | Request, init?: RequestInit) {
-  return undiciFetch(
-    url as Parameters<typeof undiciFetch>[0],
-    {
-      ...init,
-      dispatcher: new ProxyAgent(googleAiProxyUrl),
-    } as Parameters<typeof undiciFetch>[1]
-  ) as unknown as Promise<Response>;
-}
-
-const googleProvider = createGoogleGenerativeAI({
-  apiKey: getGeminiApiKey(),
-  baseURL: getGoogleGenerativeAiSdkBaseUrl(),
-  ...(useGoogleAiProxy ? { fetch: googleAiProxyFetch } : {}),
-});
-
-const deepseekProvider = createOpenAICompatible({
-  name: "deepseek",
-  apiKey: process.env.DEEPSEEK_API_KEY,
-  baseURL: "https://api.deepseek.com/v1",
-});
+  DEFAULT_CHAT_MODEL_ID,
+  resolveChatModelId,
+  type ChatModelId,
+} from "@/lib/chat-models";
+import {
+  resolveChatLanguageModel,
+  resolveDeepSeekFallbackModel,
+} from "@/lib/llm-providers";
+import { logChatGeminiKeyFingerprintOnce } from "@/lib/gemini-server-config";
 
 function isGeminiQuotaError(error: unknown): boolean {
   const e = error as { status?: number; statusCode?: number; code?: string; message?: string };
@@ -171,52 +143,11 @@ ${modeHint}
 
 export const maxDuration = 60;
 
-type ChatModelId =
-  | "gemini-2.5-flash"
-  | "gemini-2.5-pro"
-  | "gemini-2.5-pro-thinking"
-  | "gemini-2.5-flash-image-preview"
-  | "gemini-3-flash-preview"
-  | "gemini-3-pro-preview"
-  | "gemini-3-pro-preview-thinking"
-  | "gemini-3-pro-preview-thinking-*"
-  | "gemini-3.1-pro-preview"
-  | "gemini-3.1-pro-preview-thinking"
-  | "deepseek-chat";
-
-function resolveChatModelId(raw: unknown): ChatModelId {
-  const s = typeof raw === "string" ? raw.trim() : "";
-  if (
-    s === "gemini-2.0-flash" ||
-    s === "gemini-2.0-flash-001" ||
-    s === "gemini-2.0-flash-lite" ||
-    s === "gemini-2.0-flash-lite-001"
-  ) {
-    return "gemini-2.5-flash";
-  }
-  if (
-    s === "gemini-2.5-pro" ||
-    s === "gemini-2.5-pro-thinking" ||
-    s === "gemini-2.5-flash" ||
-    s === "gemini-2.5-flash-image-preview" ||
-    s === "gemini-3-flash-preview" ||
-    s === "gemini-3-pro-preview" ||
-    s === "gemini-3-pro-preview-thinking" ||
-    s === "gemini-3-pro-preview-thinking-*" ||
-    s === "gemini-3.1-pro-preview" ||
-    s === "gemini-3.1-pro-preview-thinking" ||
-    s === "deepseek-chat"
-  ) {
-    return s;
-  }
-  return "gemini-2.5-pro";
-}
-
 type ChatRequestBody = {
   messages: UIMessage[];
   documentContext?: string;
   learningRole?: "feynman" | "interview";
-  /** Learning 页传入；未传或非法时默认 gemini-2.5-pro */
+  /** Learning 页传入；未传或非法时默认 deepseek-v4-pro */
   model?: string;
   /** 默认 true，与 DefaultChatTransport / useChat 流式兼容；Learning 页可用 false 拿 JSON */
   stream?: boolean;
@@ -247,7 +178,7 @@ export async function POST(req: Request) {
     typeof body.documentContext === "string" ? body.documentContext.trim() : "";
   const learningRole = body.learningRole === "interview" ? "interview" : "feynman";
   const useStream = body.stream !== false;
-  const modelId = resolveChatModelId(body.model);
+  const modelId: ChatModelId = resolveChatModelId(body.model ?? DEFAULT_CHAT_MODEL_ID);
 
   const system =
     documentContext.length > 0
@@ -258,44 +189,25 @@ export async function POST(req: Request) {
 
   if (!useStream) {
     try {
-      if (modelId === "deepseek-chat") {
-        if (!process.env.DEEPSEEK_API_KEY?.trim()) {
-          throw new Error("Missing DEEPSEEK_API_KEY");
-        }
-        const { text } = await generateText({
-          model: deepseekProvider("deepseek-chat"),
-          system,
-          messages: modelMessages,
-          temperature: 0.4,
-        });
-        return new Response(JSON.stringify({ text: text.trim() || "", engine: "deepseek" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json", "x-ai-engine": "deepseek" },
-        });
-      }
-      if (!(process.env.GEMINI_API_KEY ?? process.env.GOOGLE_GENERATIVE_AI_API_KEY)?.trim()) {
-        throw new Error("Missing GEMINI_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY");
-      }
+      const { engine, model } = resolveChatLanguageModel(modelId);
       const { text } = await generateText({
-        model: googleProvider(modelId),
+        model,
         system,
         messages: modelMessages,
         temperature: 0.4,
       });
-      return new Response(JSON.stringify({ text: text.trim() || "", engine: "gemini" }), {
+      return new Response(JSON.stringify({ text: text.trim() || "", engine }), {
         status: 200,
-        headers: { "Content-Type": "application/json", "x-ai-engine": "gemini" },
+        headers: { "Content-Type": "application/json", "x-ai-engine": engine },
       });
     } catch (error: any) {
       if (isGeminiQuotaError(error)) {
         logGeminiQuota("[chat] fallback->deepseek (gemini quota)", error);
       }
       try {
-        if (!process.env.DEEPSEEK_API_KEY?.trim()) {
-          throw new Error("Missing DEEPSEEK_API_KEY");
-        }
+        const { engine, model } = resolveDeepSeekFallbackModel();
         const { text } = await generateText({
-          model: deepseekProvider("deepseek-chat"),
+          model,
           system,
           messages: modelMessages,
           temperature: 0.4,
@@ -303,7 +215,7 @@ export async function POST(req: Request) {
         return new Response(
           JSON.stringify({
             text: text.trim() || "",
-            engine: "deepseek",
+            engine,
             ...(isGeminiQuotaError(error)
               ? { fallback: { kind: "gemini_quota", ...quotaErrorBrief(error) } }
               : {}),
@@ -312,7 +224,7 @@ export async function POST(req: Request) {
           status: 200,
           headers: {
             "Content-Type": "application/json",
-            "x-ai-engine": "deepseek",
+            "x-ai-engine": engine,
             ...(isGeminiQuotaError(error) ? fallbackHeaders(error) : {}),
           },
         }
@@ -335,93 +247,67 @@ export async function POST(req: Request) {
   }
 
   try {
-    if (modelId === "deepseek-chat") {
-      if (!process.env.DEEPSEEK_API_KEY?.trim()) {
-        return new Response(JSON.stringify({ error: "Missing DEEPSEEK_API_KEY" }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      const result = streamText({
-        model: deepseekProvider("deepseek-chat"),
-        system,
-        messages: modelMessages,
-      });
-      return result.toUIMessageStreamResponse({
-        headers: { "x-ai-engine": "deepseek" },
-      });
-    }
-    if (!(process.env.GEMINI_API_KEY ?? process.env.GOOGLE_GENERATIVE_AI_API_KEY)?.trim()) {
-      throw new Error("Missing GEMINI_API_KEY or GOOGLE_GENERATIVE_AI_API_KEY");
-    }
+    const { engine, model } = resolveChatLanguageModel(modelId);
 
-    /**
-     * IMPORTANT:
-     * Some provider errors (notably Gemini 429 / RESOURCE_EXHAUSTED) may surface
-     * during streaming, after the response has already started, which makes it
-     * impossible to "switch engines" mid-stream.
-     *
-     * We do a tiny preflight request (maxTokens=1) to catch quota errors early
-     * and fallback to DeepSeek BEFORE starting the stream.
-     */
-    try {
-      await generateText({
-        model: googleProvider(modelId),
-        system,
-        messages: modelMessages,
-        temperature: 0,
-        maxOutputTokens: 1,
-      });
-    } catch (preflightErr: any) {
-      if (isGeminiQuotaError(preflightErr)) {
-        logGeminiQuota("[chat] preflight fallback->deepseek (gemini quota)", preflightErr);
-        if (!process.env.DEEPSEEK_API_KEY?.trim()) {
-          return new Response(JSON.stringify({ error: "Missing DEEPSEEK_API_KEY" }), {
-            status: 500,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        const deepseekResult = streamText({
-          model: deepseekProvider("deepseek-chat"),
+    if (engine === "gemini") {
+      /**
+       * IMPORTANT:
+       * Some provider errors (notably Gemini 429 / RESOURCE_EXHAUSTED) may surface
+       * during streaming, after the response has already started, which makes it
+       * impossible to "switch engines" mid-stream.
+       *
+       * We do a tiny preflight request (maxTokens=1) to catch quota errors early
+       * and fallback to DeepSeek BEFORE starting the stream.
+       */
+      try {
+        await generateText({
+          model,
           system,
           messages: modelMessages,
+          temperature: 0,
+          maxOutputTokens: 1,
         });
-        return deepseekResult.toUIMessageStreamResponse({
-          headers: {
-            "x-ai-engine": "deepseek",
-            ...fallbackHeaders(preflightErr),
-          },
-        });
+      } catch (preflightErr: any) {
+        if (isGeminiQuotaError(preflightErr)) {
+          logGeminiQuota("[chat] preflight fallback->deepseek (gemini quota)", preflightErr);
+          const fallback = resolveDeepSeekFallbackModel();
+          const deepseekResult = streamText({
+            model: fallback.model,
+            system,
+            messages: modelMessages,
+          });
+          return deepseekResult.toUIMessageStreamResponse({
+            headers: {
+              "x-ai-engine": fallback.engine,
+              ...fallbackHeaders(preflightErr),
+            },
+          });
+        }
+        throw preflightErr;
       }
-      throw preflightErr;
     }
 
     const result = streamText({
-      model: googleProvider(modelId),
+      model,
       system,
       messages: modelMessages,
     });
     return result.toUIMessageStreamResponse({
-      headers: { "x-ai-engine": "gemini" },
+      headers: { "x-ai-engine": engine },
     });
   } catch (error: any) {
     if (isGeminiQuotaError(error)) {
       logGeminiQuota("[chat] streaming fallback->deepseek (gemini quota)", error);
     }
-    if (!process.env.DEEPSEEK_API_KEY?.trim()) {
-      return new Response(
-        JSON.stringify({ error: "Missing DEEPSEEK_API_KEY" }),
-        { status: 500, headers: { "Content-Type": "application/json" } }
-      );
-    }
+    const fallback = resolveDeepSeekFallbackModel();
     const result = streamText({
-      model: deepseekProvider("deepseek-chat"),
+      model: fallback.model,
       system,
       messages: modelMessages,
     });
     return result.toUIMessageStreamResponse({
       headers: {
-        "x-ai-engine": "deepseek",
+        "x-ai-engine": fallback.engine,
         ...(isGeminiQuotaError(error)
           ? fallbackHeaders(error)
           : {}),

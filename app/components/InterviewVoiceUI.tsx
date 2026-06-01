@@ -8,16 +8,10 @@ import {
   parseReviewReply,
 } from "@/lib/interview-markers";
 import {
-  createBrowserSpeechSession,
-  isBrowserSpeechRecognitionSupported,
-  shouldFallbackSpeechRecognitionToCloud,
-  speechRecognitionErrorMessage,
-  type BrowserSpeechSession,
-} from "@/lib/browser-speech-recognition";
-import {
   CLOUD_VOICE_RECORDING_MAX_MS,
   VOICE_UPLOAD_LARGE_BYTES,
   createOptimizedVoiceMediaRecorder,
+  getVoiceAudioConstraints,
 } from "@/lib/voice-media-recorder";
 
 type InterviewVoiceState = "idle" | "recording" | "processing";
@@ -147,12 +141,6 @@ export function InterviewVoiceUI({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const stopRequestedRef = useRef(false);
-  /** 浏览器 Web Speech 实时识别（优先）；为 null 时用录音 + 云端转写 */
-  const browserSpeechSessionRef = useRef<BrowserSpeechSession | null>(null);
-  const [speechLiveUi, setSpeechLiveUi] = useState({ accumulatedFinal: "", interim: "" });
-  const [asrFallbackNotice, setAsrFallbackNotice] = useState<string | null>(null);
-  /** 当前这一段作答：浏览器实时识别 vs 录音上传云端 */
-  const [voiceCaptureMode, setVoiceCaptureMode] = useState<"browser" | "cloud" | null>(null);
   const isMountedRef = useRef(true);
   const requestAbortRef = useRef<AbortController | null>(null);
   const speakUtterRef = useRef<SpeechSynthesisUtterance | null>(null);
@@ -183,15 +171,6 @@ export function InterviewVoiceUI({
     if (cloudVoiceMaxTimerRef.current != null) {
       window.clearTimeout(cloudVoiceMaxTimerRef.current);
       cloudVoiceMaxTimerRef.current = null;
-    }
-    setVoiceCaptureMode(null);
-    if (browserSpeechSessionRef.current) {
-      try {
-        browserSpeechSessionRef.current.stop();
-      } catch {
-        /* noop */
-      }
-      browserSpeechSessionRef.current = null;
     }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       try {
@@ -275,6 +254,10 @@ export function InterviewVoiceUI({
     [muted, pickZhVoice]
   );
 
+  /**
+   * 使用阿里云 DashScope ASR（/api/asr）进行语音识别。
+   * 将音频 Blob 上传到后端，后端调用 qwen3-asr-flash 模型转写。
+   */
   const transcribeAudio = useCallback(async (audioBlob: Blob) => {
     cancelInFlightRequest();
     setRequestError(null);
@@ -284,20 +267,19 @@ export function InterviewVoiceUI({
     try {
       const formData = new FormData();
       const ext = audioBlob.type.includes("webm") ? "webm" : "wav";
-      formData.append("audio", new File([audioBlob], `interview.${ext}`, { type: audioBlob.type || "audio/webm" }));
-      formData.append("mode", "transcribe");
+      formData.append("file", new File([audioBlob], `interview.${ext}`, { type: audioBlob.type || "audio/webm" }));
 
-      const r = await fetch("/api/interview", {
+      const r = await fetch("/api/asr", {
         method: "POST",
         body: formData,
         signal: controller.signal,
       });
       const data = (await r.json()) as {
-        userTranscript?: string;
+        text?: string;
         error?: string;
       };
       if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-      const transcript = (data.userTranscript ?? "").trim();
+      const transcript = (data.text ?? "").trim();
       if (!transcript) throw new Error("Empty ASR payload");
       return { transcript };
     } finally {
@@ -381,110 +363,10 @@ export function InterviewVoiceUI({
     [cancelInFlightRequest, currentQuestion, documentContent, totalInterviewQuestions]
   );
 
-  const startCloudAnswerRecording = useCallback(
-    async (opts?: { showRouteNotice?: boolean }): Promise<boolean> => {
-      if (interviewEnded) return false;
-      const showRouteNotice = opts?.showRouteNotice !== false;
-
-      if (typeof window === "undefined" || !navigator?.mediaDevices?.getUserMedia) {
-        setMicError("当前浏览器不支持录音能力（MediaRecorder / getUserMedia）。请使用最新版 Chrome。");
-        return false;
-      }
-
-      if (showRouteNotice) {
-        setAsrFallbackNotice("语音识别已切换为云端模式（录音结束后识别）");
-        window.setTimeout(() => setAsrFallbackNotice(null), 8000);
-      }
-
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        const recorder = createOptimizedVoiceMediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-
-        recorder.ondataavailable = (event) => {
-          if (event.data && event.data.size > 0) {
-            audioChunksRef.current.push(event.data);
-          }
-        };
-
-        recorder.onstop = async () => {
-          if (cloudVoiceMaxTimerRef.current != null) {
-            window.clearTimeout(cloudVoiceMaxTimerRef.current);
-            cloudVoiceMaxTimerRef.current = null;
-          }
-          const blob = new Blob(audioChunksRef.current, {
-            type: recorder.mimeType || "audio/webm",
-          });
-          audioChunksRef.current = [];
-
-          if (!isMountedRef.current || !stopRequestedRef.current) {
-            setVoiceCaptureMode(null);
-            cleanupMediaRecorder();
-            return;
-          }
-          setState("processing");
-          if (blob.size > VOICE_UPLOAD_LARGE_BYTES) {
-            setCaption("录音较长，识别中…");
-          } else {
-            setCaption("语音转写中…");
-          }
-          try {
-            const { transcript } = await transcribeAudio(blob);
-            if (!isMountedRef.current) return;
-            setUserTranscript(transcript);
-            setAnswerDraft(transcript);
-            setQuestionPhase("confirming");
-            setState("idle");
-            setCaption("请确认你的回答文字（可修改错别字/补充要点），然后提交给面试官。");
-          } catch (e) {
-            if (!isMountedRef.current) return;
-            const msg = e instanceof Error ? e.message : "Unknown error";
-            setRequestError(`接口调用失败：${msg}`);
-            setState("idle");
-            setCaption("转写失败。你可以重新录音。");
-          } finally {
-            cleanupMediaRecorder();
-          }
-        };
-
-        recorder.start(250);
-        cloudVoiceMaxTimerRef.current = window.setTimeout(() => {
-          cloudVoiceMaxTimerRef.current = null;
-          const rec = mediaRecorderRef.current;
-          if (rec?.state === "recording") {
-            stopRequestedRef.current = true;
-            try {
-              rec.stop();
-            } catch {
-              /* noop */
-            }
-            setState("processing");
-            setCaption("已达最长录音时间（60 秒），正在转写…");
-          }
-        }, CLOUD_VOICE_RECORDING_MAX_MS);
-        setVoiceCaptureMode("cloud");
-        setState("recording");
-        setRecordingSeconds(0);
-        if (recordingTimerRef.current) window.clearInterval(recordingTimerRef.current);
-        recordingTimerRef.current = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
-        setCaption("本地录音中（最长 60 秒）…结束后将上传云端转写。");
-        return true;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "";
-        if (/permission|denied|notallowed/i.test(message)) {
-          setMicError("麦克风权限被拒绝：请在浏览器地址栏权限设置中允许麦克风后重试。");
-        } else {
-          setMicError(`无法启动录音：${message || "unknown error"}`);
-        }
-        cleanupMediaRecorder();
-        setState("idle");
-        return false;
-      }
-    },
-    [cleanupMediaRecorder, interviewEnded, transcribeAudio]
-  );
-
+  /**
+   * 使用 MediaRecorder 录制音频，录制完成后调用 DashScope ASR 识别。
+   * 使用 16000Hz 采样率、单声道、webm 格式。
+   */
   const startRecording = useCallback(async () => {
     if (interviewEnded) return;
     setMicError(null);
@@ -492,52 +374,95 @@ export function InterviewVoiceUI({
     stopRequestedRef.current = false;
     audioChunksRef.current = [];
 
-    const canUseBrowserSpeech =
-      typeof window !== "undefined" && isBrowserSpeechRecognitionSupported();
-    let usedBrowserSpeech = false;
-    if (canUseBrowserSpeech) {
-      setAsrFallbackNotice(null);
-      setSpeechLiveUi({ accumulatedFinal: "", interim: "" });
-      const session = createBrowserSpeechSession({
-        lang: "zh-CN",
-        onUpdate: (snap) => setSpeechLiveUi(snap),
-        onError: (code) => {
-          if (shouldFallbackSpeechRecognitionToCloud(code)) {
-            cleanupMediaRecorder();
-            setMicError(null);
-            setVoiceCaptureMode("cloud");
-            setAsrFallbackNotice("语音识别已切换为云端模式（录音结束后识别）");
-            window.setTimeout(() => setAsrFallbackNotice(null), 8000);
-            setCaption("实时识别不可用，已自动切换云端录音，请继续说完后点击「结束回答」。");
-            void startCloudAnswerRecording({ showRouteNotice: false }).then((ok) => {
-              if (!isMountedRef.current) return;
-              if (!ok) setState("idle");
-            });
-            return;
-          }
-          setMicError(speechRecognitionErrorMessage(code));
-          cleanupMediaRecorder();
-          setState("idle");
-        },
-      });
-      if (session) {
-        browserSpeechSessionRef.current = session;
-        setVoiceCaptureMode("browser");
-        setState("recording");
-        setRecordingSeconds(0);
-        if (recordingTimerRef.current) window.clearInterval(recordingTimerRef.current);
-        recordingTimerRef.current = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
-        setCaption("实时识别中…说完后点击「结束回答」。");
-        usedBrowserSpeech = true;
-        return;
-      }
+    if (typeof window === "undefined" || !navigator?.mediaDevices?.getUserMedia) {
+      setMicError("当前浏览器不支持录音能力（MediaRecorder / getUserMedia）。请使用最新版 Chrome。");
+      return;
     }
 
-    const ok = await startCloudAnswerRecording();
-    if (!ok) {
-      /* startCloudAnswerRecording 已设置 micError / state */
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: getVoiceAudioConstraints(),
+      });
+      mediaStreamRef.current = stream;
+      const recorder = createOptimizedVoiceMediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        if (cloudVoiceMaxTimerRef.current != null) {
+          window.clearTimeout(cloudVoiceMaxTimerRef.current);
+          cloudVoiceMaxTimerRef.current = null;
+        }
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        audioChunksRef.current = [];
+
+        if (!isMountedRef.current || !stopRequestedRef.current) {
+          cleanupMediaRecorder();
+          return;
+        }
+        setState("processing");
+        if (blob.size > VOICE_UPLOAD_LARGE_BYTES) {
+          setCaption("录音较长，识别中…");
+        } else {
+          setCaption("语音转写中…");
+        }
+        try {
+          const { transcript } = await transcribeAudio(blob);
+          if (!isMountedRef.current) return;
+          setUserTranscript(transcript);
+          setAnswerDraft(transcript);
+          setQuestionPhase("confirming");
+          setState("idle");
+          setCaption("请确认你的回答文字（可修改错别字/补充要点），然后提交给面试官。");
+        } catch (e) {
+          if (!isMountedRef.current) return;
+          const msg = e instanceof Error ? e.message : "Unknown error";
+          setRequestError(`接口调用失败：${msg}`);
+          setState("idle");
+          setCaption("转写失败。你可以重新录音。");
+        } finally {
+          cleanupMediaRecorder();
+        }
+      };
+
+      recorder.start(250);
+      cloudVoiceMaxTimerRef.current = window.setTimeout(() => {
+        cloudVoiceMaxTimerRef.current = null;
+        const rec = mediaRecorderRef.current;
+        if (rec?.state === "recording") {
+          stopRequestedRef.current = true;
+          try {
+            rec.stop();
+          } catch {
+            /* noop */
+          }
+          setState("processing");
+          setCaption("已达最长录音时间（60 秒），正在转写…");
+        }
+      }, CLOUD_VOICE_RECORDING_MAX_MS);
+      setState("recording");
+      setRecordingSeconds(0);
+      if (recordingTimerRef.current) window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
+      setCaption("录音中（最长 60 秒）…结束后将上传 DashScope 识别。");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      if (/permission|denied|notallowed/i.test(message)) {
+        setMicError("麦克风权限被拒绝：请在浏览器地址栏权限设置中允许麦克风后重试。");
+      } else {
+        setMicError(`无法启动录音：${message || "unknown error"}`);
+      }
+      cleanupMediaRecorder();
+      setState("idle");
     }
-  }, [cleanupMediaRecorder, interviewEnded, startCloudAnswerRecording]);
+  }, [cleanupMediaRecorder, interviewEnded, transcribeAudio]);
 
   /* =========================
    * UI actions
@@ -611,23 +536,6 @@ export function InterviewVoiceUI({
 
   function endAnswer() {
     if (interviewEnded) return;
-    if (browserSpeechSessionRef.current) {
-      const snap = browserSpeechSessionRef.current.getSnapshot();
-      const full = (snap.accumulatedFinal + snap.interim).trim();
-      cleanupMediaRecorder();
-      setSpeechLiveUi({ accumulatedFinal: "", interim: "" });
-      setState("idle");
-      if (full) {
-        setUserTranscript(full);
-        setAnswerDraft(full);
-        setQuestionPhase("confirming");
-        setCaption("请确认你的回答文字（可修改错别字/补充要点），然后提交给面试官。");
-      } else {
-        setCaption("未识别到语音。可重新点击「开始录音」或改用下方文字作答。");
-        setQuestionPhase("listening");
-      }
-      return;
-    }
     const recorder = mediaRecorderRef.current;
     if (!recorder || recorder.state === "inactive") return;
     stopRequestedRef.current = true;
@@ -724,7 +632,6 @@ export function InterviewVoiceUI({
     if (interviewEnded) return;
     stopRequestedRef.current = false;
     cleanupMediaRecorder();
-    setSpeechLiveUi({ accumulatedFinal: "", interim: "" });
     setUserTranscript("");
     setAnswerDraft("");
     setTextAnswerBuffer("");
@@ -774,7 +681,7 @@ export function InterviewVoiceUI({
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Unknown error";
         setRequestError(`出题失败：${msg}`);
-        setCaption("出题失败。你可以点击“下一题”重试。");
+        setCaption("出题失败。你可以点击「下一题」重试。");
       } finally {
         setState("idle");
       }
@@ -795,7 +702,7 @@ export function InterviewVoiceUI({
     if (!el) return;
     el.style.height = "0px";
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }, [textAnswerBuffer, questionPhase, state, voiceCaptureMode, speechLiveUi.accumulatedFinal, speechLiveUi.interim]);
+  }, [textAnswerBuffer, questionPhase, state]);
 
   useEffect(() => {
     const el = confirmInputRef.current;
@@ -927,11 +834,6 @@ export function InterviewVoiceUI({
                 {micError}
               </div>
             ) : null}
-            {asrFallbackNotice ? (
-              <div className="mb-2 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
-                {asrFallbackNotice}
-              </div>
-            ) : null}
             {requestError ? (
               <div className="mb-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
                 {requestError}
@@ -1005,7 +907,7 @@ export function InterviewVoiceUI({
               </div>
             ) : (
               <>
-                {/* Voice mode (simplified): mic + hint + input */}
+                {/* Voice mode: mic + hint + input */}
                 {questionPhase === "listening" ? (
                   <div className="flex items-end gap-2">
                     <button
@@ -1031,11 +933,7 @@ export function InterviewVoiceUI({
                       </div>
                       <textarea
                         ref={answerInputRef}
-                        value={
-                          state === "recording" && voiceCaptureMode === "browser"
-                            ? `${speechLiveUi.accumulatedFinal}${speechLiveUi.interim}`.trim()
-                            : textAnswerBuffer
-                        }
+                        value={textAnswerBuffer}
                         onChange={(e) => setTextAnswerBuffer(e.target.value)}
                         disabled={loading || state === "processing"}
                         rows={1}
@@ -1043,7 +941,7 @@ export function InterviewVoiceUI({
                         className="min-h-11 max-h-[120px] w-full resize-none overflow-y-auto rounded-2xl border border-white/10 bg-neutral-950/60 px-4 py-3 text-sm leading-relaxed text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-cyan-500/35 focus:ring-1 focus:ring-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50"
                         onKeyDown={(e) => {
                           if (e.key !== "Enter") return;
-                          if (e.shiftKey) return; // Shift+Enter 换行
+                          if (e.shiftKey) return;
                           e.preventDefault();
                           const t = textAnswerBuffer.trim();
                           if (!t) return;
@@ -1178,4 +1076,3 @@ export function InterviewVoiceUI({
     </div>
   );
 }
-

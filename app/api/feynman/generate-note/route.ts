@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText } from "ai";
+import { getGeminiChatModel } from "@/lib/llm-providers";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -136,10 +136,8 @@ export async function POST(req: Request) {
   ].join("\n");
 
   try {
-    const baseURL = process.env.GOOGLE_GEMINI_BASE_URL?.trim() || undefined;
-    const google = createGoogleGenerativeAI({ apiKey, baseURL });
     const { text } = await generateText({
-      model: google("gemini-2.5-flash"),
+      model: getGeminiChatModel(),
       system,
       prompt: [
         "<DOCUMENT_CONTEXT>",
